@@ -157,15 +157,23 @@ if page == "🏠 Dashboard":
                 FROM RAW_LOGS WHERE TIMESTAMP>=DATEADD('hour',-24,CURRENT_TIMESTAMP())
                 GROUP BY 1 ORDER BY 1
             """)
-            st.line_chart(df.set_index("HOUR")["EVENTS"]) if not df.empty else st.info("No data yet.")
+            if not df.empty:
+                df.columns = [c.upper() for c in df.columns]
+                st.line_chart(df.set_index("HOUR")["EVENTS"])
+            else:
+                st.info("No data yet.")
         except Exception as e:
             st.warning(str(e))
 
     with col_r:
-        st.subheader("🥧 Alerts by Severity")
+        st.subheader("📊 Alerts by Severity")
         try:
             df = query("SELECT SEVERITY, COUNT(*) AS CNT FROM THREAT_ALERTS GROUP BY SEVERITY")
-            st.bar_chart(df.set_index("SEVERITY")["CNT"]) if not df.empty else st.info("No alerts yet.")
+            if not df.empty:
+                df.columns = [c.upper() for c in df.columns]
+                st.bar_chart(df.set_index("SEVERITY")["CNT"])
+            else:
+                st.info("No alerts yet.")
         except Exception as e:
             st.warning(str(e))
 
@@ -177,14 +185,17 @@ if page == "🏠 Dashboard":
             FROM THREAT_ALERTS ORDER BY DETECTED_AT DESC LIMIT 10
         """)
         if not df.empty:
+            df.columns = [c.upper() for c in df.columns]
             def color_sev(val):
                 c = {"CRITICAL":"background-color:#ff4444;color:white",
                      "HIGH":"background-color:#ff8800;color:white",
                      "MEDIUM":"background-color:#ffcc00",
                      "LOW":"background-color:#88cc00"}
-                return c.get(val,"")
-            st.dataframe(df.style.map(color_sev, subset=["SEVERITY"]),
-                         use_container_width=True)
+                return c.get(str(val),"")
+            st.dataframe(
+                df.style.map(color_sev, subset=["SEVERITY"]),
+                use_container_width=True
+            )
         else:
             st.info("No alerts yet.")
     except Exception as e:
@@ -199,6 +210,7 @@ elif page == "🚨 Active Threats":
         if df.empty:
             st.success("✅ No active threats!")
         else:
+            df.columns = [c.upper() for c in df.columns]
             for _, row in df.iterrows():
                 sev = row.get("SEVERITY","")
                 emoji = {"CRITICAL":"🔴","HIGH":"🟠","MEDIUM":"🟡","LOW":"🟢"}.get(sev,"⚪")
@@ -375,6 +387,7 @@ elif page == "📄 Incident Reports":
             ORDER BY DETECTED_AT DESC LIMIT 20
         """)
         if not alerts_df.empty:
+            alerts_df.columns = [c.upper() for c in alerts_df.columns]
             options = {
                 f"[{r.SEVERITY}] {r.THREAT_TYPE.replace('_',' ').title()} — {r.SOURCE_IP}": idx
                 for idx, r in alerts_df.iterrows()
