@@ -68,7 +68,7 @@ def ai_complete(prompt: str, system: str = "You are a senior cybersecurity SOC a
         return None
     try:
         response = client.chat.completions.create(
-            model="llama3-70b-8192",
+            model="llama-3.3-70b-versatile",
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user",   "content": prompt},
