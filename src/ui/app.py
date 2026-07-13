@@ -4,11 +4,17 @@ AI-Powered SOC Assistant built on Snowflake + Groq AI
 """
 
 import os
+import sys
 import streamlit as st
 import pandas as pd
 import snowflake.connector
 from groq import Groq
 from datetime import datetime
+
+# Add project root to path for imports
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
+from src.detection.ip_reputation import check_ip_reputation, get_ip_summary
+from src.copilot.coco_integration import get_coco_demo_output, COCO_PROMPTS
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -104,6 +110,8 @@ with st.sidebar:
         "🚨 Active Threats",
         "🔍 Log Explorer",
         "💬 AI Analyst",
+        "🔎 IP Reputation",
+        "🤖 CoCo CLI Demo",
         "📄 Incident Reports",
     ])
 
@@ -375,6 +383,142 @@ If it requires data you don't have, say so and suggest what to look for."""
 
 # ── INCIDENT REPORTS ──────────────────────────────────────────────────────────
 elif page == "📄 Incident Reports":
+    pass  # handled below
+
+# ── IP REPUTATION ─────────────────────────────────────────────────────────────
+if page == "🔎 IP Reputation":
+    st.title("🔎 IP Reputation Lookup")
+    st.caption("Check any IP against threat intelligence database")
+
+    col1, col2 = st.columns([2, 1])
+    ip_input = col1.text_input("Enter IP Address", placeholder="e.g. 185.220.101.47")
+    check_btn = col2.button("🔍 Check IP", use_container_width=True)
+
+    if check_btn and ip_input:
+        rep = check_ip_reputation(ip_input.strip())
+        summary = get_ip_summary(ip_input.strip())
+
+        if rep["reputation"] == "malicious":
+            st.error(f"🔴 MALICIOUS IP DETECTED")
+        elif rep["reputation"] == "internal":
+            st.success(f"🟢 Internal IP — No threat")
+        else:
+            st.info(f"⚪ Unknown — No threat intel available")
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Reputation",  rep["reputation"].upper())
+        c2.metric("Risk Score",  f"{rep.get('risk_score',0)}/100")
+        c3.metric("Category",    rep.get("category","unknown").replace("_"," ").title())
+
+        st.info(f"📋 {summary}")
+
+        if rep.get("known_bad"):
+            st.warning(f"⚠️ Source: {rep.get('source','unknown')} — This IP is in our threat intel database")
+
+            # Show activity in Snowflake
+            st.subheader("Activity from this IP in our logs")
+            try:
+                df = query(f"""
+                    SELECT TIMESTAMP, LOG_TYPE, DEST_IP, DEST_PORT,
+                           ACTION, BYTES_SENT, RAW_MESSAGE
+                    FROM RAW_LOGS WHERE SOURCE_IP='{ip_input.strip()}'
+                    ORDER BY TIMESTAMP DESC LIMIT 50
+                """)
+                if not df.empty:
+                    df.columns = [c.upper() for c in df.columns]
+                    st.dataframe(df, use_container_width=True)
+                else:
+                    st.info("No logs found for this IP in current dataset.")
+            except Exception as e:
+                st.warning(str(e))
+
+    st.divider()
+    st.subheader("🚨 Known Malicious IPs in Current Alerts")
+    try:
+        df = query("""
+            SELECT SOURCE_IP, THREAT_TYPE, SEVERITY, DETECTED_AT, STATUS
+            FROM THREAT_ALERTS ORDER BY DETECTED_AT DESC
+        """)
+        if not df.empty:
+            df.columns = [c.upper() for c in df.columns]
+            df["RISK_SCORE"] = df["SOURCE_IP"].apply(
+                lambda ip: check_ip_reputation(ip).get("risk_score", 0)
+            )
+            df["CATEGORY"] = df["SOURCE_IP"].apply(
+                lambda ip: check_ip_reputation(ip).get("category","unknown").replace("_"," ").title()
+            )
+            st.dataframe(df, use_container_width=True)
+    except Exception as e:
+        st.warning(str(e))
+
+# ── COCO CLI DEMO ─────────────────────────────────────────────────────────────
+elif page == "🤖 CoCo CLI Demo":
+    st.title("🤖 Snowflake CoCo CLI Integration")
+    st.caption("How CoCo CLI was used to build CyberCoPilot")
+
+    st.info("""
+**CoCo CLI** (Cortex Code) is Snowflake's AI-powered terminal agent.
+In CyberCoPilot, CoCo CLI was used to:
+- Design and generate the Snowflake schema
+- Write threat detection SQL queries
+- Build the data pipeline
+- Debug and optimize queries
+- Generate incident report templates
+    """)
+
+    st.subheader("🖥️ Live CoCo CLI Interaction Demo")
+    prompt_labels = {
+        "analyze_ip":       "🔍 Analyze suspicious IP",
+        "threat_summary":   "📊 Get threat summary",
+        "top_attackers":    "🎯 Find top attackers",
+        "baseline_check":   "📈 Baseline anomaly check",
+        "incident_report":  "📄 Generate incident report",
+    }
+
+    selected = st.selectbox("Select CoCo CLI prompt", list(prompt_labels.values()))
+    key = [k for k, v in prompt_labels.items() if v == selected][0]
+
+    kwargs = {}
+    if key == "analyze_ip":
+        kwargs["ip"] = st.text_input("IP to analyze", "185.220.101.47")
+    elif key == "incident_report":
+        kwargs["alert_id"] = st.text_input("Alert ID", "ALERT-001")
+
+    if st.button("▶️ Run CoCo CLI Prompt"):
+        with st.spinner("CoCo CLI executing..."):
+            prompt_text = COCO_PROMPTS[key].format(**kwargs).strip()
+            st.subheader("Prompt sent to CoCo CLI:")
+            st.code(prompt_text, language="text")
+
+            st.subheader("CoCo CLI Output:")
+            output = get_coco_demo_output(key, **kwargs)
+            st.markdown(output)
+
+            # Also get Groq AI analysis
+            analysis = ai_complete(
+                f"As a SOC analyst, interpret this CoCo CLI output and provide insights:\n{output}"
+            )
+            if analysis:
+                st.divider()
+                st.subheader("🤖 Groq AI Analysis:")
+                st.markdown(analysis)
+
+    st.divider()
+    st.subheader("📋 CoCo CLI Commands Used During Development")
+    dev_prompts = [
+        ("Schema Design",        "Design a Snowflake schema for a SOC system with firewall, auth, and network log tables, plus threat alerts and incident reports"),
+        ("Brute Force Query",    "Write Snowflake SQL to detect IPs with >10 failed auth attempts in the last hour, grouped by IP and username"),
+        ("Port Scan Detection",  "Write SQL to find port scanners: IPs hitting >50 unique ports in 5 minutes"),
+        ("Data Exfil Detection", "Write SQL to detect data exfiltration: internal IPs sending >5MB to external IPs in 15 minutes"),
+        ("Streamlit Scaffold",   "Create a Streamlit app that connects to Snowflake SOC schema and shows threat alerts with severity color coding"),
+        ("View Optimization",    "Optimize this BRUTE_FORCE_CANDIDATES view to use proper indexing and reduce scan time"),
+    ]
+    for title, prompt in dev_prompts:
+        with st.expander(f"💬 {title}"):
+            st.code(f"$ cortex\n> {prompt}", language="bash")
+
+# ── INCIDENT REPORTS ──────────────────────────────────────────────────────────
+elif page == "📄 Incident Reports":
     st.title("📄 Incident Reports")
     st.caption("AI-generated incident reports powered by Groq LLaMA3")
 
@@ -490,6 +634,25 @@ Write the complete report now. Be specific and professional.""",
             SELECT REPORT_ID, GENERATED_AT, TITLE, LEFT(SUMMARY,150) AS PREVIEW
             FROM INCIDENT_REPORTS ORDER BY GENERATED_AT DESC LIMIT 20
         """)
-        st.dataframe(rpts, use_container_width=True) if not rpts.empty else st.info("No reports yet.")
+        if not rpts.empty:
+            rpts.columns = [c.upper() for c in rpts.columns]
+            st.dataframe(rpts, use_container_width=True)
+
+            # Export all reports
+            all_rpts = query("SELECT TITLE, SUMMARY, GENERATED_AT FROM INCIDENT_REPORTS ORDER BY GENERATED_AT DESC")
+            if not all_rpts.empty:
+                all_rpts.columns = [c.upper() for c in all_rpts.columns]
+                export_text = "\n\n---\n\n".join(
+                    f"# {r.TITLE}\n*Generated: {r.GENERATED_AT}*\n\n{r.SUMMARY}"
+                    for r in all_rpts.itertuples()
+                )
+                st.download_button(
+                    "📥 Export All Reports (.md)",
+                    data=export_text,
+                    file_name=f"cybercopilot_reports_{datetime.now().strftime('%Y%m%d')}.md",
+                    mime="text/markdown"
+                )
+        else:
+            st.info("No reports yet.")
     except Exception as e:
         st.warning(str(e))
